@@ -2,18 +2,34 @@
 //
 // pet.js owns what is happening (moods, power, swallows, sleep, petting, the frame loop) and boils
 // it down each frame to a pose (see `pose` in pet.js); this module turns that pose into his bones,
-// morphs and glow, and tells the shared systems where his ball, forehead and mouth are.
+// morphs and glow, and tells the shared systems where his ball, forehead and mouth are. His arm
+// correctives, shoulder shrug, self-collision, twist bones, fingers and toes are worked out in
+// t3boii-rig.js; the model and its rig come from scripts/build_t3boii.py (RIG_CONTRACT in the
+// build's notes).
 
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { smoothSkinning, bindLidsToFace } from '../skinning.js';
+import { jelly } from '../jelly.js';
+import {
+  SIDES, DIGITS, TOES, armAngles, armCorrectives, clavicleShrug, debugArmDirection, footPose, footState, handPose,
+  handState, legCorrectives, solveArm, stationDepths, restShare, raiseShare, twistAngle,
+} from './t3boii-rig.js';
+import { COLLISION } from './t3boii-collision.js';
 
 // Spots on his skin, in model metres (rest pose, seen from the front), measured against a
 // render: his cheeks (his forehead and mouth are in T3BOII.anchors).
 const CHEEK_RAYS = [{ x: 0.36, y: 0.86 }, { x: -0.36, y: 0.86 }];
-const HEAD_BONE = 'Bone_011';   // the bone his face skin follows (the eyes ride it too; see load)
+const HEAD_BONE = 'Head';   // the bone his face skin, lids and eyes follow
+// His skin, as rays find it: never a lid, nor the dark hollow inside his mouth.
+const isSkin = (o) => o.isSkinnedMesh && o.material?.name === 'Material_0';
+const MOUTH_VOID = 'T3_Mouth_Void';
 const LID_SHUT = 1;     // share of the blink morph that reads as shut (see installEyeMask)
 const EYE_ROLL = 0.45;   // rad the eyes roll up behind closed lids
+// His lit eyes, in model metres at rest: the spheres the eye glow, the bare-eye mask, the lids' wrap,
+// the light sprites and his tears are all measured from. They are where the original model's eye
+// bones were, a little in front of each eyeball's true centre; his eye bones now sit on those
+// centres, so the eyes turn true, and carry these spheres with them.
+const LIT_EYES = { Eye_L: [0.22582, 1.03476, 0.48921], Eye_R: [-0.23805, 1.03476, 0.49183] };
 
 const clamp = THREE.MathUtils.clamp;
 const clamp01 = (v) => clamp(v, 0, 1);
@@ -46,14 +62,17 @@ async function load({ renderer, scene, rig }) {
   });
   const character = gltf.scene;
   rig.add(character);
-  return assemble({ character, renderer, scene });
+  return assemble({ character, animations: gltf.animations, renderer, scene });
 }
 
-function assemble({ character, renderer, scene }) {
+/// Readies a loaded model (for the checks, which load it themselves).
+export { assemble as assembleForTests };
+
+function assemble({ character, animations, renderer, scene }) {
   const bones = {};
   const rest = {};
   const morphs = {};
-  const bodyMeshes = [];          // the skinned body (face, eyes, mouth), for the glow shader
+  const bodyMeshes = [];          // the skinned body (skin, back patch, mouth hollow), skin first, for the glow shader
 
   // Rotate a bone by a world-space euler on top of its rest pose, as the dance
   // page does, so small angles read the same whatever the bone's local axes are.
@@ -89,7 +108,7 @@ function assemble({ character, renderer, scene }) {
   function findAnchor({ x, y }) {
     scene.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 5), new THREE.Vector3(0, 0, -1));
-    const hit = ray.intersectObject(character, true).find((h) => h.object.isSkinnedMesh && !h.object.name.startsWith('Lid'));
+    const hit = ray.intersectObject(character, true).find((h) => isSkin(h.object));
     if (!hit) return null;
     const p = v3();
     let best = null;
@@ -114,14 +133,14 @@ function assemble({ character, renderer, scene }) {
     scene.updateMatrixWorld(true);
     const ray = new THREE.Raycaster();
     return eyes.map((eye) => {
-      const centre = eye.bone.getWorldPosition(v3());
+      const centre = eye.bone.localToWorld(eye.centre.clone());
       const side = Math.sign(centre.x - BALL.x) || 1;
       const points = [];
       for (let k = 0; k <= 9; k += 1) {
         const u = k / 9;
         const x = centre.x + side * eye.radius * (0.25 + 0.9 * u), y = centre.y - eye.radius * 1.02 - 0.27 * u;
         ray.set(new THREE.Vector3(x, y, 5), new THREE.Vector3(0, 0, -1));
-        const hit = ray.intersectObject(character, true).find((h) => h.object.isSkinnedMesh && !h.object.name.startsWith('Lid'));
+        const hit = ray.intersectObject(character, true).find((h) => isSkin(h.object));
         if (!hit) continue;
         // Just off his skin, so the drop sits on it rather than in it.
         points.push(head.worldToLocal(hit.point.clone().add(v3().set(0, 0, 0.012))));
@@ -215,16 +234,17 @@ function assemble({ character, renderer, scene }) {
     uForehead: { value: new THREE.Vector3() }, uMouth: { value: new THREE.Vector3() },
     uEyeL: { value: new THREE.Vector3() }, uEyeR: { value: new THREE.Vector3() }, uEyeRadius: { value: 0.07 },
     uCheekL: { value: new THREE.Vector3(9, 9, 9) }, uCheekR: { value: new THREE.Vector3(9, 9, 9) },
-    // Lip shapes the rig has no morph for, done in the vertex shader around his mouth in the rest
-    // pose: a pucker (lips pursed into a round O) and a smirk (one corner of the mouth hitched up).
-    uPucker: { value: 0 }, uSmirk: { value: 0 }, uFrown: { value: 0 }, uMaskDebug: { value: 0 },
-    uMouthRest: { value: new THREE.Vector3(9, 9, 9) }, uFaceBasis: { value: new THREE.Matrix3() },
+    uMaskDebug: { value: 0 },
+    // His face's axes in the body mesh's space: the mouth light is measured in them.
+    uFaceBasis: { value: new THREE.Matrix3() },
   };
 
   function installGlow() {
     const materials = new Set();
     for (const mesh of bodyMeshes) materials.add(mesh.material);
     for (const material of materials) {
+      // The hollow inside his mouth is the only thing the mouth light comes from.
+      if (material.name === MOUTH_VOID) material.defines = { ...material.defines, T3_MOUTH_VOID: '' };
       material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, glow);
         patchVertex(shader);
@@ -256,12 +276,15 @@ uniform mat3 uFaceBasis;
     // Lit, the whole eyeball goes white, iris and pupil too, and glows.
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uEyes * eye);
     totalEmissiveRadiance += uEyes * eye * vec3(1.0, 0.99, 1.04) * 2.2;
-    // Only the dark inside of his mouth glows: dark surface set back 5 to 15 cm behind his lip line,
-    // where his lips are within 3 cm of it. The darkness test keeps out his pale skin where his face
-    // curves away beside and below his mouth.
+    // Only the hollow inside his mouth glows, brighter the deeper it is and none at the lip seam: the
+    // light is inside his mouth, never on his lips or skin.
     vec3 mf = transpose(uFaceBasis) * (vT3Pos - uMouth);
-    float inside = smoothstep(0.03, 0.055, -mf.z) * ink * (1.0 - smoothstep(0.7, 1.0, length(mf.xy / vec2(0.24, 0.12))));
+  #ifdef T3_MOUTH_VOID
+    float inside = smoothstep(0.015, 0.06, -mf.z) * (1.0 - smoothstep(0.75, 1.0, length(mf.xy / vec2(0.24, 0.14))));
     totalEmissiveRadiance += uMouthGlow * inside * vec3(1.0, 0.93, 0.8) * 2.4;
+  #else
+    float inside = 0.0;
+  #endif
     if (uMaskDebug > 2.5) totalEmissiveRadiance += gl_FrontFacing ? vec3(0.0, 0.0, 4.0) : vec3(4.0, 0.0, 0.0);
     else if (uMaskDebug > 0.5) totalEmissiveRadiance += uMaskDebug < 1.5 ? inside * vec3(3.0, 0.0, 0.0)
       : vec3(step(0.05, -mf.z), step(0.15, -mf.z), step(0.3, -mf.z)) * (1.0 - smoothstep(0.6, 1.0, length(mf.xy / vec2(0.16, 0.08)))) * 2.0;
@@ -274,28 +297,15 @@ uniform mat3 uFaceBasis;
     }
   }
 
-  /// Lip shapes the rig has no morph for, in the vertex shader around his mouth in the rest pose:
-  /// a pucker (lips pursed into a round O), a smirk (one corner hitched up) and a frown (both corners
-  /// down). Also hands the skinned position, and how near the T3's ink it is, to the fragment shader.
-  /// Shared by every material that draws his body, so they all agree to the pixel.
+  /// Hands the skinned position, and how near the T3's ink it is, to the fragment shader. Shared by
+  /// every material that draws his body, so they all agree to the pixel. (His pucker, smirk and frown
+  /// are morphs now, baked from the formula this shader used to run.)
   function patchVertex(shader) {
     Object.assign(shader.uniforms, glow);
     shader.vertexShader = `varying vec3 vT3Pos;
 attribute float aT3Bloom;
 varying float vT3Bloom;
-uniform float uPucker, uSmirk, uFrown;
-uniform vec3 uMouthRest;
-uniform mat3 uFaceBasis;
-` + shader.vertexShader.replace('#include <morphtarget_vertex>', `#include <morphtarget_vertex>
-  {
-    // f: offset from the mouth in face axes (x to his left on screen right, y up, z out of the face).
-    vec3 f = transpose(uFaceBasis) * (transformed - uMouthRest);
-    float m = 1.0 - smoothstep(0.35, 1.0, length(f / vec3(0.26, 0.14, 0.3)));
-    vec3 d = vec3(-f.x * 0.68, -f.y * 0.05, 0.07) * uPucker * m;
-    d.y += uSmirk * (0.07 * smoothstep(-0.02, 0.14, f.x) - 0.02 * smoothstep(0.02, -0.14, f.x)) * m;
-    d.y -= uFrown * (0.055 * smoothstep(0.02, 0.15, abs(f.x)) - 0.012) * m;
-    transformed += uFaceBasis * d;
-  }`).replace('#include <skinning_vertex>', '#include <skinning_vertex>\n  vT3Pos = transformed;\n  vT3Bloom = aT3Bloom;');
+` + shader.vertexShader.replace('#include <skinning_vertex>', '#include <skinning_vertex>\n  vT3Pos = transformed;\n  vT3Bloom = aT3Bloom;');
   }
 
   // How far the eyelids are pulled toward the camera, in metres (his eyes are ~7 cm in radius).
@@ -370,13 +380,12 @@ uniform float uEyeRadius;
     }
   }
 
-  /// The mouth spot and the world axes, in the body mesh's rest space, for the lip shapes.
-  function setMouthRest() {
+  /// The world axes in the body mesh's rest space, for the mouth light.
+  function setFaceBasis() {
     const mesh = bodyMeshes[0];
-    if (!mesh || !mouth) return;
+    if (!mesh) return;
     character.updateMatrixWorld(true);
     const toLocal = mesh.matrixWorld.clone().invert();
-    glow.uMouthRest.value.copy(anchorWorld(mouth, v3())).applyMatrix4(toLocal);
     const basis = new THREE.Matrix4().extractRotation(toLocal);
     const axes = [v3().set(1, 0, 0), v3().set(0, 1, 0), v3().set(0, 0, 1)].map((a) => a.applyMatrix4(basis).normalize());
     glow.uFaceBasis.value.set(axes[0].x, axes[1].x, axes[2].x, axes[0].y, axes[1].y, axes[2].y, axes[0].z, axes[1].z, axes[2].z);
@@ -395,11 +404,11 @@ uniform float uEyeRadius;
     for (const { lid, bone, uniforms } of lidEyes) {
       const info = eyes.find((e) => e.bone === bone);
       if (!bone || !info) continue;
-      uniforms.centre.value.copy(bone.getWorldPosition(tmpA)).applyMatrix4(lid.matrixWorld.clone().invert());
+      uniforms.centre.value.copy(bone.localToWorld(tmpA.copy(info.centre))).applyMatrix4(lid.matrixWorld.clone().invert());
       uniforms.radius.value = info.radius * LID_CLEARANCE;
     }
     eyes.forEach((eye, i) => {
-      const center = eye.bone.getWorldPosition(tmpA).applyMatrix4(toLocal);
+      const center = eye.bone.localToWorld(tmpA.copy(eye.centre)).applyMatrix4(toLocal);
       (i === 0 ? glow.uEyeL : glow.uEyeR).value.copy(center);
       const front = eye.bone.localToWorld(tmpB.copy(eye.front)).applyMatrix4(toLocal);
       glow.uEyeRadius.value = center.distanceTo(front);
@@ -457,15 +466,16 @@ uniform float uEyeRadius;
   // ----------------------------------------------------------------- ragdoll
   //
   // Each limb is a chain of damped springs pulled back to its pose. While he is held, the
-  // springs go soft and the drag's acceleration swings them, so a shake makes him flop.
+  // springs go soft and the drag's acceleration swings them, so a shake makes him flop. The limits
+  // bound only the springs' own swing; nothing clamps where his arms go (his shoulders keep his arms
+  // out of his ball instead, see shoulder()).
 
   const LIMBS = [
-    { side: -1, gain: 1.0, chain: ['Bone_036', 'Bone_035', 'Bone_034'], limit: [1.25, 1.0, 0.7] },   // his right arm (screen left)
-    { side: 1, gain: 1.0, chain: ['Bone_041', 'Bone_040', 'Bone_039'], limit: [1.25, 1.0, 0.7] },
-    { side: -1, gain: 0.55, chain: ['Bone_006', 'Bone_005', 'Bone_004'], limit: [0.8, 0.9, 0.5] },   // his right leg
-    { side: 1, gain: 0.55, chain: ['Bone_010', 'Bone_009', 'Bone_008'], limit: [0.8, 0.9, 0.5] },
+    { side: -1, gain: 1.0, chain: ['UpperArm_R', 'Forearm_R', 'Hand_R'], limit: [1.25, 1.0, 0.7] },   // his right arm (screen left)
+    { side: 1, gain: 1.0, chain: ['UpperArm_L', 'Forearm_L', 'Hand_L'], limit: [1.25, 1.0, 0.7] },
+    { side: -1, gain: 0.55, chain: ['Thigh_R', 'Shin_R', 'Foot_R'], limit: [0.8, 0.9, 0.5] },   // his right leg
+    { side: 1, gain: 0.55, chain: ['Thigh_L', 'Shin_L', 'Foot_L'], limit: [0.8, 0.9, 0.5] },
   ].map((limb, i) => ({ ...limb, phase: i * 1.7, joints: limb.chain.map(() => ({ x: 0, z: 0, vx: 0, vz: 0 })) }));
-  const SHOULDERS = [['Bone_041', 1], ['Bone_036', -1]];
 
   /// Steps the limb springs; returns how much they are still moving.
   function stepLimbs({ t, dt, held, ax, ay }) {
@@ -492,20 +502,76 @@ uniform float uEyeRadius;
     return energy;
   }
 
+  // --------------------------------------------------------------- shoulders
+  //
+  // The animation says where each upper arm should point (Qt, in the rest-body frame). The clavicle
+  // shrugs under it (lifting past level, protracting on a reach forward or across), and if any part
+  // of the arm would sit in his ball, the arm turns out of it by the least it can (t3boii-rig.js).
+
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
+  const qAxis = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
+  const X_AXIS = new THREE.Vector3(1, 0, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
+  const SHOULDER_BONES = new Set(['Clavicle_L', 'Clavicle_R', 'UpperArm_L', 'UpperArm_R']);
+  const STATION_LEN = {};   // bone length by bone, for the fingertips
+  for (const side of ['L', 'R']) for (const st of COLLISION.stations[side]) STATION_LEN[st.bone] = st.len;
+
+  /// A bone's rotation and matrix in his own frame (the model's, under the rig's float and swell).
+  function ownQuaternion(bone, out = q4()) {
+    out.identity();
+    for (let o = bone; o && o !== character; o = o.parent) out.premultiply(o.quaternion);
+    return out;
+  }
+  function ownMatrix(bone, out = new THREE.Matrix4()) {
+    out.identity();
+    for (let o = bone; o && o !== character; o = o.parent) { o.updateMatrix(); out.premultiply(o.matrix); }
+    return out;
+  }
+
+  /// Sets the clavicle's shrug and the upper arm's rotation so the arm points as Qt says (§5.4).
+  /// Wc: any world offset the animation gave the clavicle itself.
+  function shoulder(side, s, Qt, Wc) {
+    const clavicle = bones['Clavicle_' + side], arm = bones['UpperArm_' + side], r = rest['Clavicle_' + side];
+    const { elevate, protract } = clavicleShrug(Y_AXIS.clone().applyQuaternion(Qt), s);
+    const Lc = qAxis(Z_AXIS, -s * protract).multiply(qAxis(X_AXIS, elevate));
+    const Qc = Wc.clone().multiply(r.wq).multiply(Lc);
+    clavicle.quaternion.copy(r.q).multiply(r.wq.clone().invert().multiply(Wc).multiply(r.wq)).multiply(Lc);
+    arm.quaternion.copy(Qc.invert().multiply(Qt));
+    return { elevate, protract };
+  }
+
+  // The arm's bones whose frames the collision stations ride, parent before child.
+  const armChain = (side) => ['Clavicle', 'UpperArm', 'Forearm', 'Hand', ...DIGITS.flatMap((d) => [`${d}_01`, `${d}_02`, `${d}_03`])]
+    .map((name) => `${name}_${side}`);
+  const frameOf = () => ({ o: v3(), x: v3(), y: v3(), z: v3(), m: new THREE.Matrix4() });
+  const armFrames = { L: Object.fromEntries(armChain('L').map((n) => [n, frameOf()])), R: Object.fromEntries(armChain('R').map((n) => [n, frameOf()])) };
+
+  /// What solveArm needs for one arm, for this frame's chest and head: a function that poses the
+  /// shrug and arm for a Qt and gives the stations' bone frames, the shoulder joint and his ball.
+  function armEvaluator(side, s, Wc) {
+    const chest = ownMatrix(bones.Chest), head = ownMatrix(bones.Head);
+    const headTurn = q4().setFromRotationMatrix(head);
+    const turn = q4().setFromRotationMatrix(chest).multiply(rest.Chest.wq.clone().invert());
+    const { centre, axes, semi } = COLLISION.body;
+    const body = { centre: v3().fromArray(centre).applyMatrix4(head), axes: axes.map((row) => v3().fromArray(row).applyQuaternion(headTurn)), semi };
+    const frames = armFrames[side], names = armChain(side);
+    return (Qt) => {
+      shoulder(side, s, Qt, Wc);
+      for (const name of names) {
+        const bone = bones[name], f = frames[name];
+        bone.updateMatrix();
+        f.m.multiplyMatrices(bone.parent === bones.Chest ? chest : frames[bone.parent.name].m, bone.matrix);
+        f.m.extractBasis(f.x, f.y, f.z);
+        f.o.setFromMatrixPosition(f.m);
+      }
+      return { joint: frames['UpperArm_' + side].o, frames, body, turn };
+    };
+  }
+
   // ---------------------------------------------------------------- assemble
 
   character.updateMatrixWorld(true);
-  // The rig hangs his eye sockets off the root bone, so as his head nods and breathes the face skin
-  // round each eye slides over the eyeball (the lower lid lifts off it and the eye peeks out below).
-  // Hang the sockets off the head bone the skin follows, in the same rest pose.
-  const head = character.getObjectByName(HEAD_BONE);
-  if (head) for (const name of ['EyeSocket_L', 'EyeSocket_R']) { const socket = character.getObjectByName(name); if (socket) head.attach(socket); }
-  character.updateMatrixWorld(true);
   character.traverse((o) => {
-    if (o.isBone) {
-      bones[o.name] = o;
-      rest[o.name] = { p: o.position.clone(), q: o.quaternion.clone(), wq: o.getWorldQuaternion(q4()) };
-    }
+    if (o.isBone) bones[o.name] = o;
     if (o.isMesh) {
       o.frustumCulled = false;
       if (o.material?.map) o.material.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -517,30 +583,146 @@ uniform float uEyeRadius;
       }
     }
   });
-  smoothSkinning(character);
-  bindLidsToFace(character);
+  // Skin first: the mouth anchor and the glow's frame are read off it.
+  bodyMeshes.sort((a, b) => (b.material?.name === 'Material_0') - (a.material?.name === 'Material_0'));
+
+  // His arms are bound raised (an A-pose) so the shoulders have skin to move; IdleRest, the one
+  // animation in the model, lowers them to his natural pose and curls his fingers. It is his rest.
+  const elevation = (bone) => armAngles(Y_AXIS.clone().applyQuaternion(ownQuaternion(bone)), 1).e;
+  const eA = { L: elevation(bones.UpperArm_L), R: elevation(bones.UpperArm_R) };   // bind
+  const bindQ = Object.fromEntries(Object.entries(bones).map(([name, b]) => [name, b.quaternion.clone()]));
+  const idleRest = animations?.find((a) => a.name === 'IdleRest');
+  if (!idleRest) throw new Error('T3-rigged.glb has no IdleRest animation');
+  for (const name of ['UpperArm_L', 'UpperArm_R']) {
+    if (!idleRest.tracks.some((track) => track.name === `${name}.quaternion`)) throw new Error(`IdleRest does not pose ${name}`);
+  }
+  for (const track of idleRest.tracks) bones[track.name.split('.')[0]]?.quaternion.fromArray(track.values, 0);
+  character.updateMatrixWorld(true);
+  for (const [name, b] of Object.entries(bones)) rest[name] = { p: b.position.clone(), q: b.quaternion.clone(), wq: ownQuaternion(b) };
+  const eI = { L: elevation(bones.UpperArm_L), R: elevation(bones.UpperArm_R) };   // IdleRest
+  const thighBind = { L: Y_AXIS.clone().applyQuaternion(bindQ.Thigh_L), R: Y_AXIS.clone().applyQuaternion(bindQ.Thigh_R) };
+
+  // Still scenes and checks can hold his arms, hands and feet (see pose).
+  const debug = { arms: null, hands: null, feet: null };
+  const hands = { L: handState(), R: handState() }, feet = { L: footState(), R: footState() };
+  const arms = { L: null, R: null };   // this frame's shoulder: the solve and the corrective weights
+
+  /// The arm and leg correctives for the bones as they are now (RIG_CONTRACT §3.3).
+  function setCorrectives() {
+    for (const [side, s] of SIDES) {
+      const Qt = rest['Clavicle_' + side].wq.clone().multiply(rest['Clavicle_' + side].q.clone().invert())
+        .multiply(bones['Clavicle_' + side].quaternion).multiply(bones['UpperArm_' + side].quaternion);
+      const w = armCorrectives(Y_AXIS.clone().applyQuaternion(Qt), s, { eA: eA[side], eI: eI[side] });
+      setShape('ArmDown_' + side, w.down);
+      setShape('ArmSide_' + side, w.side);
+      setShape('ArmUp_' + side, w.up);
+      setShape('ArmHigh_' + side, w.high);
+      setShape('ArmRaise_' + side, w.raise);
+      setShape('ArmFwdLow_' + side, w.fwdLow);
+      setShape('ArmFwdHalf_' + side, w.fwdHalf);
+      setShape('ArmFwdMid_' + side, w.fwdMid);
+      setShape('ArmFwd_' + side, w.fwd);
+      setShape('ArmBackHalf_' + side, w.backHalf);
+      setShape('ArmBack_' + side, w.back);
+      setShape('ArmBackFar_' + side, w.backFar);
+      const leg = legCorrectives(Y_AXIS.clone().applyQuaternion(bones['Thigh_' + side].quaternion), thighBind[side]);
+      setShape('LegHalf_' + side, leg.half);
+      setShape('LegFwd_' + side, leg.fwd);
+      if (arms[side]) arms[side].keys = w;
+    }
+  }
+  setCorrectives();
   blinkEye('L', 0); blinkEye('R', 0);
 
   const BALL = T3BOII.ball;
   const forehead = findAnchor(T3BOII.anchors.forehead);
   const mouth = findAnchor(T3BOII.anchors.mouth);
   const cheeks = CHEEK_RAYS.map(findAnchor).filter(Boolean);
-  const eyes = [];              // { bone, front: local offset of the eye's front, radius }
+  const eyes = [];              // { bone, centre, front: the lit eye's centre and front in the bone's space, radius }
+  character.updateMatrixWorld(true);
   for (const name of ['Eye_L', 'Eye_R']) {
     const bone = bones[name];
     if (!bone) continue;
-    const center = bone.getWorldPosition(v3());
+    const center = character.localToWorld(v3().fromArray(LIT_EYES[name]));
     const hit = new THREE.Raycaster(new THREE.Vector3(center.x, center.y, 5), new THREE.Vector3(0, 0, -1))
-      .intersectObject(character, true).find((h) => h.object.isSkinnedMesh && !h.object.name.startsWith('Lid'));
+      .intersectObject(character, true).find((h) => isSkin(h.object));
     const front = hit ? hit.point : center.clone().add(new THREE.Vector3(0, 0, 0.075));
-    eyes.push({ bone, front: bone.worldToLocal(front.clone()), radius: front.distanceTo(center) });
+    eyes.push({ bone, centre: bone.worldToLocal(center.clone()), front: bone.worldToLocal(front.clone()), radius: front.distanceTo(center) });
   }
   const tearPaths = findTearPaths();   // per eye, points down his cheek from under it, in his face bone's space
   bakeT3Bloom();
   installGlow();
   installEyeMask();
-  setMouthRest();
+  setFaceBasis();
   installSprites();
+  jelly(character);
+
+  /// Turns `name` by local-axis angles on top of where it is: spread z, then flex x, then twist y.
+  const turnLocal = (name, x, y, z) => bones[name]?.quaternion.multiply(q4().setFromEuler(new THREE.Euler(x, y, z, 'ZXY')));
+
+  /// How his shoulders came out of this frame's pose, for the `reach` and `hug` stills: per arm, how
+  /// deep it is in his ball (mm; the solver's own measure) and how the skin round the shoulder (every
+  /// vertex an arm corrective moves) stretched against the bind pose and turned over (RIG_CONTRACT
+  /// §6.1, M2 and M3; QA reports both out of range at its own raised keys, where the collar is a loft,
+  /// so they are reported here, not judged). `ok` when neither arm is in his ball by more than 3 mm.
+  function armpits() {
+    const skin = bodyMeshes[0];
+    const geometry = skin.geometry, position = geometry.attributes.position, index = geometry.index;
+    skin.skeleton.update();
+    const out = { ok: true };
+    for (const [side] of SIDES) {
+      const moved = new Uint8Array(position.count);
+      for (const key of ['ArmDown', 'ArmSide', 'ArmUp', 'ArmHigh', 'ArmRaise', 'ArmFwdLow', 'ArmFwdHalf', 'ArmFwdMid', 'ArmFwd', 'ArmBackHalf', 'ArmBack', 'ArmBackFar']) {
+        const delta = geometry.morphAttributes.position[skin.morphTargetDictionary[`${key}_${side}`]];
+        for (let i = 0; i < position.count; i += 1) if (delta.getX(i) || delta.getY(i) || delta.getZ(i)) moved[i] = 1;
+      }
+      const posed = new Map(), bind = (i) => v3().fromBufferAttribute(position, i);
+      const at = (i) => posed.get(i) ?? posed.set(i, skin.getVertexPosition(i, v3())).get(i);
+      let low = Infinity, high = 0, flips = 0, triangles = 0;
+      const weights = new THREE.Vector4(), joints = new THREE.Vector4(), boneM = new THREE.Matrix4();
+      const turnOf = (i) => {
+        const m = new THREE.Matrix4().multiplyScalar(0);
+        weights.fromBufferAttribute(geometry.attributes.skinWeight, i);
+        joints.fromBufferAttribute(geometry.attributes.skinIndex, i);
+        for (const k of ['x', 'y', 'z', 'w']) {
+          if (!weights[k]) continue;
+          boneM.fromArray(skin.skeleton.boneMatrices, joints[k] * 16);
+          for (let e = 0; e < 16; e += 1) m.elements[e] += weights[k] * boneM.elements[e];
+        }
+        return new THREE.Matrix3().setFromMatrix4(skin.bindMatrixInverse.clone().multiply(m).multiply(skin.bindMatrix));
+      };
+      const normal = (a, b, c) => b.clone().sub(a).cross(c.clone().sub(a));
+      for (let f = 0; f < index.count; f += 3) {
+        const tri = [index.getX(f), index.getX(f + 1), index.getX(f + 2)];
+        if (!tri.every((i) => moved[i])) continue;
+        triangles += 1;
+        for (let e = 0; e < 3; e += 1) {
+          const a = tri[e], b = tri[(e + 1) % 3];
+          const ratio = at(a).distanceTo(at(b)) / Math.max(1e-9, bind(a).distanceTo(bind(b)));
+          low = Math.min(low, ratio); high = Math.max(high, ratio);
+        }
+        const carried = normal(bind(tri[0]), bind(tri[1]), bind(tri[2])).applyMatrix3(turnOf(tri[0]));
+        if (normal(at(tri[0]), at(tri[1]), at(tri[2])).dot(carried) <= 0) flips += 1;
+      }
+      const solve = arms[side];
+      const depthMm = +(Math.max(0, solve?.depth ?? 0) * 1000).toFixed(2);
+      out[side] = {
+        elevationDeg: +THREE.MathUtils.radToDeg(solve?.e ?? 0).toFixed(1), depthMm, pushedRad: +(solve?.pushed ?? 0).toFixed(3),
+        keys: Object.fromEntries(Object.entries(solve?.keys ?? {}).map(([k, v]) => [k, +v.toFixed(3)])),
+        triangles, stretchMin: +low.toFixed(3), stretchMax: +high.toFixed(3), flips,
+      };
+      if (!(depthMm <= 3) || !Number.isFinite(low) || !Number.isFinite(high)) out.ok = false;
+    }
+    return out;
+  }
+
+  /// His 20 fingertips (the tips of each _03 bone), in world units.
+  function fingertips() {
+    return SIDES.flatMap(([side]) => DIGITS.map((digit) => {
+      const name = `${digit}_03_${side}`;
+      return bones[name].localToWorld(v3().set(0, STATION_LEN[name] ?? 0, 0));
+    }));
+  }
 
   return {
     character,
@@ -560,35 +742,35 @@ uniform float uEyeRadius;
       };
       // Breathing: chest lifts and the head nods back a touch. Concentrating, he tips his head back.
       // Asleep, he breathes slow and deep and his head droops.
-      add('Bone_014', -0.012 * P.breath);
-      add('Bone_013', -0.018 * P.breath);
-      add('Bone_012', P.headDip, 0.02 * Math.sin(t * 0.37));
+      add('Spine', -0.012 * P.breath);
+      add('Chest', -0.018 * P.breath);
+      add('Head', P.headDip, 0.02 * Math.sin(t * 0.37));
       // Arms drift with the float; powered up, they lift away from his sides; asleep, they hang.
       // Glum, his arms hang in at his sides; each sob jerks them a little.
       const { drift, sad, sob, p, stretch, spinning, D, beat } = P;
-      add('Bone_041', 0, 0, 0.05 + 0.035 * drift * (1 - sad) + 0.22 * p - 0.1 * sad + 0.06 * sob - amp * look.arms);
-      add('Bone_036', 0, 0, -0.05 - 0.035 * drift * (1 - sad) - 0.22 * p + 0.1 * sad - 0.06 * sob + amp * look.arms);
-      add('Bone_040', 0, 0, 0.08 * p);
-      add('Bone_035', 0, 0, -0.08 * p);
+      add('UpperArm_L', 0, 0, 0.05 + 0.035 * drift * (1 - sad) + 0.22 * p - 0.1 * sad + 0.06 * sob - amp * look.arms);
+      add('UpperArm_R', 0, 0, -0.05 - 0.035 * drift * (1 - sad) - 0.22 * p + 0.1 * sad - 0.06 * sob + amp * look.arms);
+      add('Forearm_L', 0, 0, 0.08 * p);
+      add('Forearm_R', 0, 0, -0.08 * p);
       // A stretch (or a yawn): arms up and out, head back.
       if (stretch > 0) {
-        add('Bone_041', -0.15 * stretch, 0, 0.75 * stretch);
-        add('Bone_036', -0.15 * stretch, 0, -0.75 * stretch);
-        add('Bone_040', 0, 0, 0.35 * stretch);
-        add('Bone_035', 0, 0, -0.35 * stretch);
+        add('UpperArm_L', -0.15 * stretch, 0, 0.75 * stretch);
+        add('UpperArm_R', -0.15 * stretch, 0, -0.75 * stretch);
+        add('Forearm_L', 0, 0, 0.35 * stretch);
+        add('Forearm_R', 0, 0, -0.35 * stretch);
       }
       // Spinning, his arms fly out.
       if (spinning > 0) {
-        add('Bone_041', 0, 0, 0.65 * spinning);
-        add('Bone_036', 0, 0, -0.65 * spinning);
+        add('UpperArm_L', 0, 0, 0.65 * spinning);
+        add('UpperArm_R', 0, 0, -0.65 * spinning);
       }
       if (D > 0) {
-        add('Bone_041', 0, 0, D * (0.5 + 0.3 * Math.sin(beat)));
-        add('Bone_036', 0, 0, -D * (0.5 + 0.3 * Math.sin(beat + Math.PI)));
-        add('Bone_040', 0, 0, D * 0.5 * Math.sin(beat * 2));
-        add('Bone_035', 0, 0, -D * 0.5 * Math.sin(beat * 2 + 1));
-        add('Bone_006', D * 0.32 * Math.max(0, Math.sin(beat / 2)), 0, 0);
-        add('Bone_010', D * 0.32 * Math.max(0, -Math.sin(beat / 2)), 0, 0);
+        add('UpperArm_L', 0, 0, D * (0.5 + 0.3 * Math.sin(beat)));
+        add('UpperArm_R', 0, 0, -D * (0.5 + 0.3 * Math.sin(beat + Math.PI)));
+        add('Forearm_L', 0, 0, D * 0.5 * Math.sin(beat * 2));
+        add('Forearm_R', 0, 0, -D * 0.5 * Math.sin(beat * 2 + 1));
+        add('Thigh_R', D * 0.32 * Math.max(0, Math.sin(beat / 2)), 0, 0);
+        add('Thigh_L', D * 0.32 * Math.max(0, -Math.sin(beat / 2)), 0, 0);
       }
 
       // Ragdoll on top of everything else.
@@ -599,15 +781,45 @@ uniform float uEyeRadius;
       const { gaze, lid } = P;
       add('Eye_L', -gaze.y * 0.15, gaze.x * 0.2, 0);
       add('Eye_R', -gaze.y * 0.15, gaze.x * 0.2, 0);
-      // Shoulders stay within the range his reskinned armpits deform cleanly in (see skinning.js):
-      // a raise past ~0.8 rad away from his side starts to crease the ball under the arm.
-      for (const [name, side] of SHOULDERS) {
-        const o = off.get(name);
-        if (!o) continue;
-        o[0] = clamp(o[0], -1.05, 0.85);
-        o[2] = side > 0 ? clamp(o[2], -0.35, 0.8) : clamp(o[2], -0.8, 0.35);
+      // Every bone but the shoulders; they come after, once the hands are posed, so the arm is kept
+      // out of his ball whole, fingers and all.
+      for (const [name, o] of off) if (!SHOULDER_BONES.has(name)) delta(name, o[0], o[1], o[2]);
+
+      // Fingers and toes, from the same pose (t3boii-rig.js).
+      for (const [side, s] of SIDES) {
+        const held = debug.arms?.[side];
+        if (held?.elbow != null) bones['Forearm_' + side].quaternion.copy(rest['Forearm_' + side].q).multiply(qAxis(X_AXIS, held.elbow));
+        if (held?.wrist != null) bones['Hand_' + side].quaternion.copy(rest['Hand_' + side].q).multiply(qAxis(X_AXIS, held.wrist));
+        for (const [name, x, y, z] of handPose(P, s, hands[side], debug.hands?.[side]).bones) turnLocal(`${name}_${side}`, x, y, z);
+        for (const [name, x, y, z] of footPose(P, s, feet[side], debug.feet?.[side]).bones) turnLocal(`${name}_${side}`, x, y, z);
       }
-      for (const [name, o] of off) delta(name, o[0], o[1], o[2]);
+
+      // Shoulders: where the animation (or a still scene) points each upper arm, shrugged and kept
+      // out of his ball.
+      for (const [side, s] of SIDES) {
+        const arm = 'UpperArm_' + side, held = debug.arms?.[side];
+        const o = off.get(arm) ?? [0, 0, 0], c = off.get('Clavicle_' + side);
+        const Wc = c ? q4().setFromEuler(new THREE.Euler(c[0], c[1], c[2], 'XYZ')) : q4();
+        let Qt;
+        if (held) {
+          const from = Y_AXIS.clone().applyQuaternion(rest[arm].wq);
+          Qt = q4().setFromUnitVectors(from, debugArmDirection(held, s)).multiply(rest[arm].wq).multiply(qAxis(Y_AXIS, -s * (held.twist ?? 0)));
+        } else {
+          Qt = q4().setFromEuler(new THREE.Euler(o[0], o[1], o[2], 'XYZ')).multiply(rest[arm].wq);
+        }
+        const solved = solveArm({ s, Qt, evaluate: armEvaluator(side, s, Wc), eA: eA[side], eI: eI[side] });
+        shoulder(side, s, solved.Qt, Wc);
+        arms[side] = { ...solved, e: armAngles(Y_AXIS.clone().applyQuaternion(solved.Qt), s).e };
+      }
+
+      // Twist bones: each carries half its segment's twist, so the arm never wrings thin.
+      for (const [side] of SIDES) {
+        const upper = twistAngle(rest['UpperArm_' + side].q.clone().invert().multiply(bones['UpperArm_' + side].quaternion));
+        bones['UpperArmTwist_' + side].quaternion.copy(rest['UpperArmTwist_' + side].q).multiply(qAxis(Y_AXIS, -0.5 * upper));
+        const wrist = twistAngle(rest['Hand_' + side].q.clone().invert().multiply(bones['Hand_' + side].quaternion));
+        bones['ForearmTwist_' + side].quaternion.copy(rest['ForearmTwist_' + side].q).multiply(qAxis(Y_AXIS, 0.5 * wrist));
+      }
+      setCorrectives();
 
       blinkEye('L', lid); blinkEye('R', lid);
       // Closing lids roll the eyes up a little and hold them steadier, as real eyes do, so the
@@ -618,9 +830,10 @@ uniform float uEyeRadius;
       }
       setShape('Smile', P.face.smile);
       setShape('Mouth_Open', P.face.open);
-      glow.uPucker.value = P.face.pucker;
-      glow.uSmirk.value = P.face.smirk;
-      glow.uFrown.value = P.face.frown;
+      setShape('Pucker', P.face.pucker);
+      setShape('Smirk_L', P.face.smirk);
+      setShape('Smirk_R', 0);
+      setShape('Frown', P.face.frown);
 
       glow.uPsy.value = P.glow.psy;
       glow.uPsyFlare.value = P.glow.flare;
@@ -686,6 +899,8 @@ uniform float uEyeRadius;
     },
 
     // For checks and debugging.
-    internals: { bones, morphs, glow, sprites, lidBias, get tearPaths() { return tearPaths; } },
+    // `debug` holds his limbs for the still scenes: arms { L, R } of { abduct, flex, across, twist,
+    // elbow, wrist } (rad), hands and feet { L, R } of { c, w } (curl and spread).
+    internals: { bones, morphs, glow, sprites, lidBias, rest, eA, eI, debug, arms, armpits, fingertips, mouth: () => mouth && anchorWorld(mouth, v3()), get tearPaths() { return tearPaths; } },
   };
 }

@@ -179,3 +179,73 @@ T3boii's 11 stills stayed byte-identical through every fix (`compare` exit 0).
 `review-shoggoth-eyes.md`: one nit, ADDRESSED. `draw_shoggoth_eyes.py`'s header named the deleted
 `shoggoth-eyeface.js` and promised 8x previews for both textures; it now names `shoggoth-eyes.js`
 and says 8x for `eye`, 4x for `eyeface`.
+
+## Jelly becomes the shipped look
+
+2026-10-30, branch `feat/jelly-default` from `5cbf348`. The owner picked look #7, jelly, from the
+lighting prototype on `proto/lighting`; only its maths ships (`Resources/Pet/jelly.js`), without the
+`?look=` registry, the other eight looks, the ink pass or the matcaps. That branch keeps the
+comparison for history.
+
+| Decision | Reason |
+|---|---|
+| Both pets' pixels change on purpose; their behaviour does not | Stills of every scene before (`5cbf348`) and after (`797f786`, the tree this section ships with) pass `pet_stills.py compare --states-only`: the same 18 scenes, every state file identical (hit regions, anchors, orbs, mood, the shoggoth's `weep` evidence), and all 18 PNGs of each pet differ. |
+| The after stills are the new reference | No golden PNGs are committed; the reference is whatever a change captures before it. Jelly's stills are kept in `.scratch/goldens/<pet>/` (git-ignored), with a README naming the commit, date and Chrome, for the next change to compare against. |
+| The shoggoth's glint comes off smoothed normals | Its skin is flat-shaded, and the prototype's glint lit whole facets white. Diffuse still uses the facets. |
+| Dark ink takes no glint or scatter | The prototype greyed T3boii's black T3 logo; the new `lit` still fails if the logo reads lighter than 31 (sRGB), against 28.3 before jelly. |
+| The shoggoth's eyes, eye-flower and mask ink keep the scene's lights | The eyes are drawn pixel art, and the U strokes need a glint along their ridge. |
+
+## T3boii rebuilt and re-rigged
+
+2026-12-01, branch `feat/jelly-default` after `9908a81`. T3boii's model is rebuilt headless in
+Blender (`scripts/build_t3boii.py`, `scripts/t3boii_build/`) from the original export, which stays
+out of git at `.scratch/t3boii-source/T3-rigged.glb`: 79 named bones with fingers and toes, an
+A-pose bind with `IdleRest` lowering the arms, arm and hip correctives, twist bones, a dark mouth
+hollow, and lip shapes baked as morphs. The page side is `bodies/t3boii.js` and the new
+`bodies/t3boii-rig.js`; `skinning.js` is gone.
+
+| Decision | Reason |
+|---|---|
+| T3boii's stills re-baseline on purpose; the shoggoth's do not | Stills of every scene before (the old model with the new `reach`, `hug`, `hands` and `mouth` scenes landed first, which it ignores) and after: the shoggoth passes plain `compare` (23 scenes, every PNG byte-identical, every state the same). T3boii's 23 PNGs all differ. Across his state files `geometry` and `mood` are identical, the forehead anchor moves at most 0.23 px, `lit` is `ok` with the mouth hollow drawn as jelly and the logo ink unchanged, and `reach`, `hug`, `hands` and `mouth` evidence is `ok`. |
+| His hit bands move a few pixels | Same band count; up to 4 px across and 9 px wide. Stage 2 modelled new arms, hands and feet (`limbs.py`), so his rest silhouette differs from the old one there by up to 2 cm (fingertips 0.9 to 1.8 cm higher, the upper arm's outer side up to 11 mm in); his ball and face are the original vertex for vertex. The bands are measured from every second vertex, which on the old model alone moves them by up to 7 px. |
+| Orb places move by at most 1 px in four scenes | Spawns and swallows aim at his forehead and mouth anchors, which moved by a fraction of a pixel and round differently. |
+| No shoulder clamp | His arms go where the animation points them. The clavicle shrugs above level, and a self-collision solve (the one QA ran, ported from `qa.json`'s `self_collision`) turns an arm out of his ball by the least it can, so no pose puts an arm in his body. |
+| His eyes pivot on their true centres; the glow keeps its old spheres | The new eye bones sit at each eyeball's centre, so the eyes turn true. The eye glow, the bare-eye mask, the lids' wrap, the light sprites and the tear tracks were tuned to the old bones, about 6 cm further forward; `LIT_EYES` keeps those spheres, carried by the new bones. |
+| The mouth light comes only from the hollow | As the contract and DESIGN.md say ("never his lips"). The old heuristic lit the dark ink of his lip line, so in power his whole lower lip went white; now the light shows through the opening, with the glare and god rays as before. |
+| Hands ease into their mood | `pet.js` steps some signals (dizzy is 1 the moment a spin ends), and the thumb doubles its curl, so a hand that followed at once popped by 0.43 rad in a frame. Curl and spread follow through a critically damped spring (24 rad/s). |
+| His ragdoll can now fling an arm high | The spring limits are unchanged; with the clamp gone, a hard shake can throw an arm to about 150° or back to -57°, inside the solve's guarantee that it stays out of his ball. |
+
+## T3boii's imperfections fixed
+
+2026-12-01, same branch, after "T3boii rebuilt and re-rigged". The owner's list: pale specks in the
+mouth, shards on the raised shoulder, folds at the flexed hip, the arm swung back, the other folds
+QA found, and uneven overhead reach. Each is fixed in the build (`scripts/t3boii_build/`) and has a
+gate that fails the build if it comes back (`.scratch/t3boii-rebuild/RIG_CONTRACT.md` §6.1, G7–G13).
+
+| Decision | Reason |
+|---|---|
+| T3boii's stills re-baseline again; the shoggoth's do not | Stills before (Stage 3) and after: the shoggoth passes plain `compare` (23 scenes, every PNG byte-identical, every state the same). T3boii's 23 PNGs differ: in 20 only his mouth (the lip line smoothed, no pale specks), in dance, shake, hug and reach also his shoulders. Every state file is the same but `hug`, `reach` and `mouth` evidence, all `ok`: new corrective keys, fewer flipped shoulder triangles (reach 102/137 to 70/64), and a darker mouth inside (`mouthInk` 9.5 to 6.6). Hit regions, forehead, geometry, mood and orbs are identical in every scene. |
+| His hit bands stay where Stage 3 put them | Against the old model they are up to 5 px across and 10 px wide off, more than the contract's 2 and 3 px. They are his rest silhouette, which Stage 2's modelled arms, hands and feet changed by up to 2 cm; bringing them back would mean reshaping the rest limbs. This change moves no band. |
+| The forward and back correctives are keyed where his arm reaches | The collision solver swings a forward arm out of his ball, so asked 90° ahead it reaches 65-69° of forward angle; keys placed at asked angles played at half weight beside a neighbour still half on, and the crease folded. Each forward and back key is now baked by searching for the angle that lands the arm on it, forward keys over the elevation (it keeps rising where the forward angle stops), at 25, 45, 64 and 83°, back keys at 0.3, 0.6 and 0.95 rad. Eleven arm keys a side where there were eight; the body has 32 morph targets. |
+| Raise keys and forward keys split by heading | Both were on at once: a forward arm took the side-raise shape on top of its own. Now how far an arm turns from his side toward his front or back hands it from the raise keys to the forward or back ones, smoothly, and back again past straight ahead, so the weights are continuous all the way round. |
+| Two ratchets, not targets | The armpit still folds where no key reaches: upper-arm twist (the cross-body and elbow-bent stress poses, 31 and 12 triangles seen) and an arm raised past 100° and tilted 20-60° ahead or behind (16 of 42 cells of the app's own arm offsets fold, 609 triangles seen in all). The gates hold those counts so they cannot grow. Keying them needs a two-dimensional set of keys over elevation and heading: a contract change of its own. |
+
+## T3boii's back, eyes and feet
+
+2026-12-02, same branch, after "T3boii's imperfections fixed". The owner's list for this round was
+longer; they then narrowed it to "nothing visible at real desktop size in any behaviour he
+actually does". In: the holes in his back, the dent and the waist at his ankles, and a dead
+function. Out: a new shoulder rig (below), the armpit and mouth-corner slivers, and a broad sweep
+of every pose. Each fix is in the build and gated (`.scratch/t3boii-rebuild/RIG_CONTRACT.md` §6.1
+and §6.5).
+
+| Decision | Reason |
+|---|---|
+| His back is closed in his own skin | The original model left a hole in his back and covered it with a separate untextured patch (`Repaired_back_skin`, 12 triangles, four folded back over the others), which showed slivers of his inside from behind. `scripts/t3boii_build/fill.py` fills the hole in `Material_0` with triangles the size of their neighbours, textured from the ring's own atlas island; the patch is gone, so the body has three materials. Gates: no open loop the build cannot prove covered, no non-manifold edge, no weld split, and no back-facing pixel from twelve sides or close up where the hole and its pleats were (the original shows 12 to 19 from behind and 740 close up). |
+| Each eye socket is lined | The gap round each eyeball opened onto the inside of his head. A lining runs from the rim to 3 mm inside the eyeball's innermost point, so however far the eye turns, its shell crosses the lining first. |
+| His feet and ankles are the original's shape | The modelled foot left a dent at the front of the ankle and a waist round it, up to 14 mm off the original. The build conforms the foot's top, instep and ankle onto the original's skin (the toes keep their own shape), fully below 16 cm and fading into the modelled shin by 30 cm. The first version applied that fade in every round of the conform, which compounded into a step: a band round his shin, plain in the idle still. The fade is now applied once, and a gate (`shin_fade_bend`) fails the build if the shin's outline bends more than 0.5 mm beyond what the original or the modelled leg does (0.35 now; the banded mesh measured 4.4). Posed, the instep dips no more than at rest, and the ankle keeps at least 93 % of its rest area (96.8 %). |
+| The shoulder stays Stage 4's | A grid of corrective keys over every arm direction was tried for the folds the ratchets hold. Its refinement did not converge (the failing blends grew as it sampled more, and the last run hit its time limit), so it was taken out, as agreed beforehand. The twelve arm keys a side and Stage 4's caps (31 and 609) stand. |
+| A triangle counts as seen only if a second ray beside the first also escapes | The ratchet's "seen from outside" test cast one ray per direction. One that runs exactly along a shared edge or vertex slips out of a closed mesh, and the back fill's new vertices moved two cells' rays onto such edges: 612 seen against a cap of 609, with every fold and overlap the same as Stage 4's. A second ray 0.03 mm across must escape too (`RAY_SLIP_CHECK`); the app's arm offsets now count 604, under the unchanged cap. |
+| His hit bands move up to 3 px | From the feet and ankles' new shape. Kept, as before: the bands are his rest silhouette. |
+| T3boii's stills re-baseline; the shoggoth's do not | Stills before (Stage 4) and after: the shoggoth passes plain `compare`. All 23 of T3boii's PNGs differ, at the ankles and feet (1 100 to 2 600 pixels by more than 8/255), and in `power` and `swallow` also in the face effects that follow the orbs. State files differ only by the forehead (at most 0.015 px), hit bands (at most 3 px), orbs (at most 1 px), `hands` and `hug` evidence by rounding, and `lit` and `mouth` evidence without `Repaired_back_skin` (`mouthInk` 6.6 to 6.4); all evidence is `ok`. |
+| `untangle.py` loses its unused optimiser | No step called it. |

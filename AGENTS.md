@@ -24,17 +24,23 @@ examples.
 | `scripts/verify.sh` | plist lint, AGENTS.md map, publish-scan drill, `swift build`, Swift checks, Node pet tests | about 10 s |
 | `scripts/verify.sh NAME` | only checks and tests whose name contains NAME (plain text, any case); fails if none does | less |
 | `scripts/verify.sh --full` | the above plus the T3 restart drill against a fake T3 | about 2 min |
-| `python3 -I scripts/pet_stills.py capture DIR [--pet KIND]`, then `compare BEFORE AFTER` | deterministic stills of the page in headless Chrome, with hit regions, anchors and orb places beside each; `compare` fails unless both sides have every scene, every PNG is byte-identical and every state matches; `capture` fails when a scene's own evidence does (`weep`: the shoggoth's ooze against its skin as the GPU moves it) | about 4 min a pet (software WebGL) |
+| `python3 -I scripts/pet_stills.py capture DIR [--pet KIND]`, then `compare BEFORE AFTER` | deterministic stills of the page in headless Chrome, with hit regions, anchors and orb places beside each; `compare` fails unless both sides have every scene, every PNG is byte-identical and every state matches; `capture` fails when a scene's own evidence does (`weep`: the shoggoth's ooze against its skin as the GPU moves it; `lit`: which materials drew with jelly, and T3boii's logo as dark as before jelly; `reach` and `hug`: T3boii's arms out of his ball; `hands`: his fingertips on the stage; `mouth`: the inside of his open mouth dark) | about 4 min a pet (software WebGL) |
+| `python3 -I scripts/pet_stills.py compare --states-only BEFORE AFTER` | for a change meant to repaint the pet and nothing else: fails unless both sides have every scene and every state file matches, and only counts the PNGs that differ | seconds |
 
 `--full` must be green before a merge. Each stage prints its time and exit code. Nothing here
 covers the rendered page, the WKWebView host, packaging or the LaunchAgent: check a visible change
 with a screenshot, and run `scripts/package_app.sh` before judging a change in the app, because
 `run_widget.sh` reuses whatever bundle exists.
 
-T3boii must not change by accident. Before touching `pet.js`, `orbit.js`, `effects.js` or
-`bodies/`, capture his stills; after, capture again and `compare`: every PNG byte-identical and
+T3boii must not change by accident. Before touching `pet.js`, `orbit.js`, `effects.js`, `jelly.js`
+or `bodies/`, capture his stills; after, capture again and `compare`: every PNG byte-identical and
 every state file the same, unless the change means to change him. Two captures of one tree are
-identical (software WebGL, synthetic clock), so any difference is the change.
+identical (software WebGL, synthetic clock), so any difference is the change. A change meant to
+repaint him and nothing else passes `compare --states-only` instead. Jelly re-baselined both pets
+on purpose, and the rebuilt, re-rigged T3boii re-baselined him again (`docs/audit/DECISIONS.md`);
+the stills of the latest deliberate change, the reference until the next, are in
+`.scratch/goldens/<pet>/` (git-ignored), with a README naming the tree and Chrome. A different
+Chrome draws a few pixels differently: recapture the reference from its tree before blaming a change.
 
 ## Map
 
@@ -53,11 +59,14 @@ The feed, in the order data flows:
 | Page | `Resources/Pet/feed.js` | turning events and state into orbit updates; swallow only on `finished` |
 | | `orbit.js` | orbs, rings, marks, eggs, labels, hit regions (DOM canvases) |
 | | `effects.js` | lit 3D effects: glints, marks, seeds, rings |
-| | `pet.js`, `mood.js`, `motion.js`, `skinning.js`, `sounds.js`, `demo.js` | the shared brain (what is going on, reduced to one pose a frame), rig float and sway, frame loop, moods, motion primitives, sound, demo |
+| | `jelly.js` | how both pets are lit: jelly shading over each body's own lit materials, after the body's own patches; what a body keeps out, and the effects, take the scene's lights |
+| | `pet.js`, `mood.js`, `motion.js`, `sounds.js`, `demo.js` | the shared brain (what is going on, reduced to one pose a frame), rig float and sway, frame loop, moods, motion primitives, sound, demo |
 | | `bodies/index.js`, `bodies/t3boii.js`, `bodies/shoggoth.js` | the pets by kind; each pet's model, ball, anchors, and how it turns the pose into motion |
+| | `bodies/t3boii-rig.js`, `bodies/t3boii-collision.js` | T3boii's rig maths: arm and hip correctives, the clavicle shrug, keeping his arms out of his ball (no clamp), twist bones, fingers and toes from the pose; the collision table the build exports |
 | | `bodies/shoggoth-face.js`, `bodies/shoggoth-eyes.js` | the shoggoth's one table of state to eyes and mask emote, its mask's U strokes (the w kept as is); its eye shader (iris looks, lids, the flower's tint) |
 | | `still.js`, `scripts/pet_stills.py` | `?still=<scene>&pet=<kind>`: deterministic scenes, captured headless; `film` saves a scene's frames for a clip |
 | | `scripts/strip_shoggoth_glb.py`, `scripts/draw_shoggoth_eyes.py` | `Resources/Pet/shoggoth.glb`, cut from the owner's export (kept out of git under `.scratch/`), with the eye textures the second script draws |
+| | `scripts/build_t3boii.py`, `scripts/t3boii_build/` | `Resources/Pet/T3-rigged.glb`, rebuilt and re-rigged headless in Blender from the original model (kept out of git at `.scratch/t3boii-source/T3-rigged.glb`), with its QA sheets; `scripts/t3boii_build/fill.py` closes the hole in his back the original left open; `scripts/t3boii_build/collision_table.py` writes `bodies/t3boii-collision.js` from a build |
 
 Cards: `Sources/ModelWidgetCore` reads (`LocalModelSession`, `SubscriptionUsage`, `TokenUsage`,
 `SystemProcessSampler`), `Sources/LocalModelWidgetPanel` lays out, `Sources/LocalModelWidget` shows

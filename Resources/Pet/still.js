@@ -70,6 +70,84 @@ function oozeOnSkin(t3) {
   return { ok: tracks.every((k) => k.jsVsGpuMm < 1 && k.eyeToOozeRestMm < 90), headTurnDeg: +THREE.MathUtils.radToDeg(2 * Math.acos(Math.min(1, Math.abs(turn.w)))).toFixed(1), tracks };
 }
 
+// The darkest quarter of the pixels round T3boii's forehead anchor (sRGB, 0 to 255) is his T3 logo's
+// ink: 28.3 in the stills before jelly, 63 under the prototype's jelly, which greyed it.
+const LOGO_INK_MAX = 31;
+
+/// How the pet is lit, read off the GPU: which of its lit materials drew with jelly (their programs
+/// built for it, jelly.js) and which with the scene's lights, and on T3boii how dark his T3 logo is.
+/// `ok` when jelly lit something and the logo is as dark as it was before jelly.
+function lighting(t3) {
+  const { renderer, character } = t3.internals;
+  const drawn = { jelly: new Set(), sceneLights: new Set() };
+  character.traverse((o) => {
+    const program = o.isMesh && o.material?.isMeshStandardMaterial ? renderer.properties.get(o.material).currentProgram : null;
+    if (program) drawn[program.cacheKey.includes('|jelly') ? 'jelly' : 'sceneLights'].add(o.material.name);
+  });
+  const evidence = { jelly: [...drawn.jelly].sort(), sceneLights: [...drawn.sceneLights].sort() };
+  if (t3.internals.body?.glow) evidence.logoInk = darkestQuarter(renderer, t3.foreheadAnchor().page, 60, 40);
+  return { ok: evidence.jelly.length > 0 && (evidence.logoInk ?? 0) <= LOGO_INK_MAX, ...evidence };
+}
+
+/// The mean sRGB luminance of the darkest quarter of the frame's pixels in a box `hw` by `hh` CSS px
+/// either side of `page`, read back from the canvas just drawn.
+function darkestQuarter(renderer, page, hw, hh) {
+  const gl = renderer.getContext(), rect = renderer.domElement.getBoundingClientRect(), k = renderer.getPixelRatio();
+  const x = Math.round((page.x - hw - rect.left) * k), w = Math.round(2 * hw * k), h = Math.round(2 * hh * k);
+  const y = gl.drawingBufferHeight - Math.round((page.y + hh - rect.top) * k);
+  const pixels = new Uint8Array(w * h * 4);
+  gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  const lum = [];
+  for (let i = 0; i < pixels.length; i += 4) lum.push(0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]);
+  lum.sort((a, b) => a - b);
+  const quarter = lum.slice(0, Math.floor(lum.length / 4));
+  return +(quarter.reduce((a, b) => a + b, 0) / quarter.length).toFixed(1);
+}
+
+// T3boii's arms, hands and feet held where a scene wants them, through his body's debug hook
+// (bodies/t3boii.js `internals.debug`); a body without the hook (the shoggoth) ignores it.
+const holdLimbs = (from, limbs) => (t) => {
+  const debug = window.t3boii.internals.body?.debug;
+  if (debug) for (const part of ['arms', 'hands', 'feet']) if (limbs[part]) debug[part] = t >= from ? limbs[part] : null;
+};
+const both = (spec) => ({ L: spec, R: spec });
+// QA's hug (RIG_CONTRACT §6.1 Q6): his arms are too short to cross the front of his ball, so they
+// hang 30° forward and in, elbows bent and wrists flexed, hands on the front of his belly.
+const HUG = { abduct: 0.52, flex: 0.5, across: 0.13, twist: -0.6, elbow: 1.2, wrist: 0.8 };
+// What a mouth held open shows: the darkest quarter round the mouth anchor is the inside of it.
+const MOUTH_INK_MAX = 20;
+
+/// T3boii's shoulders as his body measures them (bodies/t3boii.js `armpits`): how deep each arm
+/// sits in his ball, and how the skin round each shoulder stretched and turned.
+function armpits(t3) {
+  return t3.internals.body?.armpits?.();
+}
+
+/// T3boii's fingertips, on the page: `ok` when every one is a number inside the stage.
+function fingertips(t3) {
+  const body = t3.internals.body;
+  if (!body?.fingertips) return undefined;
+  const rect = t3.internals.renderer.domElement.getBoundingClientRect();
+  const tips = body.fingertips().map((p) => onPage(t3, p));
+  const inside = (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
+  return { ok: tips.length === 10 && tips.every(inside), tips };
+}
+
+/// A world point on the page, in CSS px.
+function onPage(t3, world) {
+  const rect = t3.internals.renderer.domElement.getBoundingClientRect(), q = world.clone().project(t3.internals.camera);
+  return { x: +(rect.left + (q.x + 1) / 2 * rect.width).toFixed(1), y: +(rect.top + (1 - q.y) / 2 * rect.height).toFixed(1) };
+}
+
+/// Inside T3boii's open mouth: how dark it is, and that the hollow is drawn as jelly.
+function mouthInside(t3) {
+  const body = t3.internals.body;
+  if (!body?.mouth) return undefined;
+  const lit = lighting(t3);
+  const mouthInk = darkestQuarter(t3.internals.renderer, onPage(t3, body.mouth()), 40, 20);
+  return { ok: mouthInk <= MOUTH_INK_MAX && lit.jelly.includes('T3_Mouth_Void'), mouthInk, jelly: lit.jelly };
+}
+
 /// Each scene: snapshots applied at synthetic seconds, the second its still is taken, and
 /// optionally debug knobs (pet.js `debug`), a `drive(t)` run before every frame, and `evidence(t3)`,
 /// what the pixels can't show, saved beside the still (a false `ok` in it fails the capture).
@@ -148,6 +226,14 @@ export const STILL_SCENES = {
   look: { end: 6, debug: { lid: 0.45, gaze: { x: 0.9, y: 0.4 } }, at: [] },
   // Bright: 16 threads, its eyes white and its mask's U's lit, before the mask lifts at 20.
   bright: { end: 12, at: [[0, { orbs: working(16) }]] },
+  // Idle, with how it is lit as its evidence.
+  lit: { end: 6, at: [], evidence: lighting },
+  // T3boii's range: arms overhead (held from 4 s), QA's hug, a fist and a splayed hand with his
+  // toes curled, and his mouth held open on its dark hollow.
+  reach: { end: 6, at: [], drive: holdLimbs(4, { arms: both({ abduct: 2.75 }) }), evidence: armpits },
+  hug: { end: 6, at: [], drive: holdLimbs(0, { arms: both(HUG) }), evidence: armpits },
+  hands: { end: 6, at: [], drive: holdLimbs(0, { hands: { L: { c: 1 }, R: { c: -0.25, w: 1 } }, feet: both({ c: 1 }) }), evidence: fingertips },
+  mouth: { end: 6, debug: { mouth: 1 }, at: [], evidence: mouthInside },
   // Its faces in turn, for a film: idle, new agents (surprised), focused, a meal (satisfied), a
   // failure (a flinch, then fretful), a limit (crying), a crowd (power), all done (the dance),
   // dozy, asleep.

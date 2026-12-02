@@ -2,7 +2,7 @@
 """Deterministic stills of the pet page, captured with headless Google Chrome. Standard library only.
 
     python3 -I scripts/pet_stills.py capture OUTDIR [--pet KIND] [SCENE ...]
-    python3 -I scripts/pet_stills.py compare BEFORE AFTER
+    python3 -I scripts/pet_stills.py compare [--states-only] BEFORE AFTER
     python3 -I scripts/pet_stills.py film OUTDIR SCENE [--pet KIND] [--fps N] [--from SECONDS]
 
 `capture` serves Resources/ on loopback, opens Pet/index.html?still=SCENE&pet=KIND (still.js plays
@@ -10,7 +10,9 @@ the scene on a synthetic clock) and saves OUTDIR/KIND-SCENE.png once the page's 
 done, with OUTDIR/KIND-SCENE.json beside it: hit regions, anchors, orbit geometry, orbs and mood,
 which the pixels don't show. Rendering is software (SwiftShader), so the same tree gives the same
 pixels. `compare` prints, per same-named file, identical bytes or how many pixels differ (or whether
-the state matches), and exits 1 on any difference. `film` saves OUTDIR/KIND-SCENE-0000.png and on,
+the state matches), and exits 1 on any difference. `compare --states-only` is for a change meant to
+alter only pixels: it exits 1 on a missing file or a state that differs, and only counts the PNGs
+whose bytes differ. `film` saves OUTDIR/KIND-SCENE-0000.png and on,
 N frames a second of scene time (default 6) from SECONDS (default 0) to the scene's end, for
 ffmpeg.
 """
@@ -31,7 +33,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 SCENES = ["idle", "busy", "swallow", "fretful", "eggs", "cry", "weep", "blink", "sleep", "dance", "shake", "spawn", "power",
-          "dozy", "focused", "satisfied", "look", "bright"]
+          "dozy", "focused", "satisfied", "look", "bright", "lit", "reach", "hug", "hands", "mouth"]
 VIEW = {"width": 1200, "height": 1000}
 SCENE_TIMEOUT_S = 180
 # What the pixels don't show, saved beside each still: hit regions, anchors, the ball, orbit geometry, mood
@@ -238,13 +240,13 @@ def difference(before, after):
     return changed, f"{changed} of {wa * ha} pixels differ, by at most {worst}/255" if changed else "identical pixels"
 
 
-def compare(before, after):
+def compare(before, after, states_only=False):
     names = sorted(n for n in set(os.listdir(before)) | set(os.listdir(after)) if n.endswith((".png", ".json")))
     scenes = sorted({n.rsplit(".", 1)[0] for n in names})
     if not scenes:
         print("no stills to compare: an empty set proves nothing")
         return 1
-    failed = False
+    failed, repainted = False, 0
     for scene in scenes:
         for name in (scene + ".png", scene + ".json"):
             a, b = os.path.join(before, name), os.path.join(after, name)
@@ -256,14 +258,23 @@ def compare(before, after):
             if name.endswith(".json"):
                 same = json.load(open(a)) == json.load(open(b))
                 print(f"{name}: {'same state' if same else 'state differs'}")
+            elif states_only:
+                same = open(a, "rb").read() == open(b, "rb").read()
+                repainted += not same
+                print(f"{name}: {'identical bytes' if same else 'bytes differ'}")
+                continue
             else:
                 same = open(a, "rb").read() == open(b, "rb").read()
                 print(f"{name}: {'identical bytes' if same else 'bytes differ (' + difference(a, b)[1] + ')'}")
             failed |= not same
+    if states_only:
+        print(f"{repainted} of {len(scenes)} stills differ in pixels; {'a state differs or a file is missing' if failed else 'every state the same'}")
     return 1 if failed else 0
 
 
 def main(argv):
+    if len(argv) >= 4 and argv[:2] == ["compare", "--states-only"]:
+        return compare(argv[2], argv[3], states_only=True)
     if len(argv) >= 3 and argv[0] == "compare":
         return compare(argv[1], argv[2])
     if len(argv) >= 3 and argv[0] == "film":

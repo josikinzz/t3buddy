@@ -20,6 +20,7 @@ import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { Phase, tremble } from '../motion.js';
 import { BODY_EYE, FLOWER, ALPHA_CUT, EYE_VERTEX_HEAD, EYE_VERTEX, EYE_FRAGMENT_HEAD, eyeMapGlsl, decalAxes, parseTint } from './shoggoth-eyes.js';
 import { faceFor, createMask } from './shoggoth-face.js';
+import { jelly } from '../jelly.js';
 
 const TAU = Math.PI * 2;
 const clamp = THREE.MathUtils.clamp;
@@ -222,6 +223,12 @@ uniform float uPsy, uPsyFlare, uTime, uEyes, uMouthGlow, uBlush, uSad;
     g.setAttribute('shogEyeV', new THREE.BufferAttribute(eyeV, 3));
   });
   const mask = createMask(text);
+  // Its pixel-art eyes and the mask's black ink (the w, the U strokes, the rim) keep the scene's
+  // lights: jelly would give the strokes' ridge no glint to catch.
+  jelly(character, {
+    keep: (m) => /^shoggoth eye/.test(m.name) || m.color.getHex() === 0,
+    facets: (m) => m === materials['shoggoth skin'] || m === materials['shoggoth belly'],
+  });
 
   // ----------------------------------------------------------------- anchors
 

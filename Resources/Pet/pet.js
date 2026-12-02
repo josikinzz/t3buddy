@@ -63,6 +63,7 @@ import { createSounds } from './sounds.js';
 import { demo, demoPlaying, limitShow } from './demo.js';
 import { tremble, spring } from './motion.js';
 import { bodyFor } from './bodies/index.js';
+import { KEY_AT, RIM_AT } from './jelly.js';
 
 // Non-verbal sound effects for when you play with him (sounds.js); Swift can mute them.
 const sounds = createSounds({ muted: !!window.__t3boiiConfig?.muted || new URLSearchParams(location.search).has('mute') });
@@ -162,14 +163,15 @@ renderer.toneMappingExposure = 1.08;
 const scene = new THREE.Scene();
 scene.background = null;
 
-// Soft studio light that still reads on a dark desktop: a lilac sky fill, a
-// warm key from upper left, a violet rim from behind, and a cool front fill.
+// Soft studio light that still reads on a dark desktop: a lilac sky fill, a warm key from upper
+// left, a violet rim from behind, and a cool front fill. It lights the effects and what a body keeps
+// out of jelly (jelly.js), which lights the pet itself from the same key and rim.
 scene.add(new THREE.HemisphereLight(0xf3eaff, 0x6e6482, 0.95));
 const key = new THREE.DirectionalLight(0xfff5ed, 1.9);
-key.position.set(-2.4, 4.4, 3.8);
+key.position.set(...KEY_AT);
 scene.add(key);
 const rim = new THREE.DirectionalLight(0xc391ff, 1.8);
-rim.position.set(2.2, 2.8, -2.6);
+rim.position.set(...RIM_AT);
 scene.add(rim);
 const rimLeft = new THREE.DirectionalLight(0x9fd0ff, 0.9);
 rimLeft.position.set(-2.6, 1.6, -2.2);
