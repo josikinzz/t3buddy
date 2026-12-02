@@ -234,6 +234,15 @@ export const STILL_SCENES = {
   hug: { end: 6, at: [], drive: holdLimbs(0, { arms: both(HUG) }), evidence: armpits },
   hands: { end: 6, at: [], drive: holdLimbs(0, { hands: { L: { c: 1 }, R: { c: -0.25, w: 1 } }, feet: both({ c: 1 }) }), evidence: fingertips },
   mouth: { end: 6, debug: { mouth: 1 }, at: [], evidence: mouthInside },
+  // Arm poses for judging how his limbs bend (not in pet_stills.py's default list): both arms
+  // reaching out to his sides, his left arm raised in a wave with its forearm up, and both arms
+  // forward and bent hard. `pose` holds the limbs `&limbs=<json>` gives, for exploring.
+  side: { end: 6, at: [], drive: holdLimbs(0, { arms: both({ abduct: 1.45, elbow: 0.25 }) }), evidence: armpits },
+  wave: { end: 6, at: [], drive: holdLimbs(0, { arms: { L: { abduct: 1.7, twist: 1.6, elbow: 1.7 } } }), evidence: armpits },
+  flex: { end: 6, at: [], drive: holdLimbs(0, { arms: both({ abduct: 1.1, flex: 0.8, elbow: 2.0, wrist: 0.3 }) }), evidence: armpits },
+  // His arms up and out in a wide A-pose, where a step showed on each arm's outer edge by the elbow.
+  aout: { end: 6, at: [], drive: holdLimbs(0, { arms: both({ abduct: 0.8, elbow: 0.25 }) }), evidence: armpits },
+  pose: { end: 6, at: [], drive: holdLimbs(0, JSON.parse(query.get('limbs') || '{}')), evidence: armpits },
   // Its faces in turn, for a film: idle, new agents (surprised), focused, a meal (satisfied), a
   // failure (a flinch, then fretful), a limit (crying), a crowd (power), all done (the dance),
   // dozy, asleep.

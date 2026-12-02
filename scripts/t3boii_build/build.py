@@ -45,10 +45,19 @@ RIM_MIX = 0.25     # how much the rim's spacing follows the arm's top ring (vs e
 REST_LOFT = dict(l0=0.45, l1=0.40, kappa=0.3)   # rings spread over the armpit's U, not bunched at its top
 # the upper arm's root against the ball. SRC's hanging arm is fused to the ball's side, and the new
 # arm's inner side would pass through it: at rest (pR, which ArmDown restores) the upper arm's
-# inner side is pressed onto the ball, REST_MARGIN outside its skin, fading out by the elbow.
+# inner side is pressed onto the ball, REST_MARGIN outside its skin, fading out down the forearm.
 # Raised or reaching, contact_target presses it out of the ball instead
 REST_MARGIN = 0.016
-REST_BAND_U = (0.85, 1.0)        # rest push full below 0.85 of the upper arm, none at the elbow
+REST_BAND_U = (0.55, 1.5)        # rest push full below 0.55 of the upper arm, fading out half-way down the forearm
+# rounds the rest push spreads over the arm's skin: 30 left it ending in a crease where the hanging
+# arm leaves the ball, by the elbow, a ridge across the arm whenever ArmDown is part on (arms out).
+# 100 or more spreads it onto the armpit, which then shows from behind (QA's back0.20, app reach)
+REST_SPREAD = 60
+# where the skin hands over from the upper arm to the forearm, in upper-arm lengths from the
+# shoulder: from 0.85 down to 0.65 past the elbow. The hinge itself is kept; a hand-over of +-0.15
+# round the elbow folded the forearm's sideways bend (the dance, arms out) into a step on the arm's
+# outer edge. Reaching further up the upper arm folds the armpit in QA's elbow-bent stress pose (Q6b)
+ELBOW_BLEND_U = (0.85, 1.65)
 ROOT_STATION_U = 0.78           # upper-arm stations above this are the root's (Stage 2B's solver started here)
 # how deep a raised arm's stations may sit in the body envelope (collide.raise_share): all of the
 # upper arm (at 160 deg it lies along the ball's side, its centreline 2-4 cm into the envelope with
@@ -558,7 +567,7 @@ def assemble(m):
         nbr, cnt = padded_neighbours(band, a['Q'])
         taper = smootherstep(REST_BAND_U[1], REST_BAND_U[0], a['u_S'][band])
         a['V_R'] = a['V_S'].copy()
-        a['V_R'][band] = conform_band(m.probe, a['V_S'][band], nbr, cnt, taper, REST_MARGIN)
+        a['V_R'][band] = conform_band(m.probe, a['V_S'][band], nbr, cnt, taper, REST_MARGIN, rounds=REST_SPREAD)
         log('arm', S, 'rest: root pressed onto the ball, max %.1f mm' % (np.linalg.norm(a['V_R'] - a['V_S'], axis=1).max() * 1e3))
     for S, sg in SIDES:
         a = m.arm[S]; so = a['socket']; hole = m.holes['arm' + S]
@@ -994,7 +1003,9 @@ def skin_weights(m):
             limb.setdefault(b, np.zeros(n))[col] += w
         limb_share[col] += share + clav
         # the arm itself: J -> E -> W -> hand
-        ws = chain_blend(s_, knots[:3], ['UA', 'FA', 'HAND'], [0, 0.15 * L_ua, 0.15 * L_fa])
+        eb_mid, eb_half = 0.5 * (ELBOW_BLEND_U[0] + ELBOW_BLEND_U[1]) * L_ua, 0.5 * (ELBOW_BLEND_U[1] - ELBOW_BLEND_U[0]) * L_ua
+        ws = chain_blend(s_, knots[:3], ['UA', 'FA', 'HAND'], [0, eb_half, 0.15 * L_fa],
+                         centre_shift=[0, eb_mid - L_ua, 0])
         wd = dict(ws)
         a_u = tw(u)
         v = np.clip((s_ - L_ua) / L_fa, 0, 1)

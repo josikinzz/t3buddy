@@ -249,3 +249,17 @@ and §6.5).
 | His hit bands move up to 3 px | From the feet and ankles' new shape. Kept, as before: the bands are his rest silhouette. |
 | T3boii's stills re-baseline; the shoggoth's do not | Stills before (Stage 4) and after: the shoggoth passes plain `compare`. All 23 of T3boii's PNGs differ, at the ankles and feet (1 100 to 2 600 pixels by more than 8/255), and in `power` and `swallow` also in the face effects that follow the orbs. State files differ only by the forehead (at most 0.015 px), hit bands (at most 3 px), orbs (at most 1 px), `hands` and `hug` evidence by rounding, and `lit` and `mouth` evidence without `Repaired_back_skin` (`mouthInk` 6.6 to 6.4); all evidence is `ok`. |
 | `untangle.py` loses its unused optimiser | No step called it. |
+
+## The notch on T3boii's arms
+
+2026-12-02, after "T3boii's back, eyes and feet". The owner saw a step on each arm's outer edge near
+the elbow, with his arms up and out (about 30-45° from his sides) and in the dance. The noodle-limbs
+experiment (`exp/noodle-limbs`, not merged; the owner kept the hinged elbow) found two causes. Both
+are fixed here inside the hinge rig, in `scripts/t3boii_build/build.py`.
+
+| Decision | Reason |
+|---|---|
+| ArmDown's rest push spreads down the arm (`REST_BAND_U` 0.55 to 1.5, `REST_SPREAD` 60) | At rest the push presses the hanging arm onto his ball. It used to end abruptly at the elbow (0.85 to 1.0 of the upper arm, 30 rounds), leaving a crease across the arm that showed whenever ArmDown was partly on. The noodle's 150 rounds, and 100, spread the push onto the armpit, where QA sees it from behind (`shoulder_sagittal_visible` 1 against 0 at `back0.20`, and `app_reach_visible_sum` 611 to 618 against 609). With 60 rounds every gate passes (`app_reach_visible_sum` 602). |
+| The elbow hands over from 0.85 of the upper arm to 0.65 past the elbow (`ELBOW_BLEND_U`) | The skin used to switch from the upper arm to the forearm within ±0.15 of an upper arm's length round the elbow. The dance bends the forearm sideways, and that folded into the step the owner saw: with the forearm's bend taken out, the step went away, and with the correctives off it stayed. A hand-over centred on the elbow and ±0.5 wide smooths the fold but reaches up to the armpit, where QA's elbow-bent stress pose Q6b goes from 31 to 42 visible triangles against a cap of 31. Starting at 0.85 as before and running further down the forearm keeps Q6b at 31. The forearm is fully the forearm's at about half its length, well before the wrist blend. |
+| A still of the A-pose (`aout`) | Both arms at 0.8 rad out with the elbow bent 0.25, where the owner saw the notch. Like `side`, `wave` and `flex` (taken from the experiment's first commit), it is not in `pet_stills.py`'s default list. Its `armpits` evidence goes from 22 and 24 flipped triangles to 0 and 1. In `wave` and `flex` (elbow bent 1.7 and 2 rad) the worst stretch falls by four to five times (17.5 to 4.0, 25.6 to 6.3) but more triangles flip (103 to 122; 93 to 158), on the inside of the bend, where the wider hand-over now folds; the stills show no fold from the front. |
+| T3boii's stills re-baseline; the shoggoth's do not | Against the Stage 5 goldens the shoggoth passes plain `compare`. All 23 of T3boii's PNGs differ, by 26 to 4 600 pixels, at his elbows and upper arms. Every state file is the same except the `hug` and `reach` evidence: the rest band covers more triangles, and in `hug` fewer of them flip (91/93 to 37/50). |
