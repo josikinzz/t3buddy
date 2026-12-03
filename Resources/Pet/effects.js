@@ -110,7 +110,9 @@ export function createEffects({ THREE, scene, pxPerUnit, pageToWorld }) {
     mesh.renderOrder = 5;
     group.add(mesh);
     const f = { kind, mesh, at: at.clone(), t0: null, delay: extra.delay ?? 0, life: extra.life ?? { heart: 1.6, z: 3, drip: 0.9, star: 0, shard: 1.5 }[kind], sway: rand(-1, 1), size: extra.size ?? 1, spin: rand(-1, 1), ...extra };
-    if (f.delay > 0) mesh.visible = false;
+    // Hidden until stepFloaters first places and sizes it: one spawned after this frame's floaters
+    // stepped (a tear's drip) would otherwise draw once at the origin of its shape, a unit across.
+    mesh.visible = false;
     floaters.push(f);
     return f;
   }
@@ -944,11 +946,7 @@ export function createEffects({ THREE, scene, pxPerUnit, pageToWorld }) {
 
   // ------------------------------------------------------------ stars
 
-  const stars = Array.from({ length: 4 }, () => {
-    const f = spawn('star', new THREE.Vector3());
-    f.mesh.visible = false;
-    return f;
-  });
+  const stars = Array.from({ length: 4 }, () => spawn('star', new THREE.Vector3()));
   let dizzy = null;   // { t0, duration }
   function dizzyStars(t, duration) { dizzy = { t0: t, duration }; }
   function stepStars(t, head) {

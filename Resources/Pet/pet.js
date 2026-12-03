@@ -913,7 +913,9 @@ function pose(t, dt) {
 
   // Mood: from the work around him (mood.js).
   look = feeling.step(t, dt, { active: orbit?.activeCount ?? 0, fleet: orbit?.fleet ?? 0, unseenFailures: orbit?.unseenFailures.length ?? 0, oldestAsk: orbit?.oldestAsk ?? 0 });
-  if (feeling.satisfied > 0.25 && wasSatisfied <= 0.25) settle.x = 0.04;
+  // A kick, not a jump: set straight to its height, he would pop up 0.04 in a single frame.
+  // Kicked at 0.7 he rises about as high over ~0.13 s, then settles as before.
+  if (feeling.satisfied > 0.25 && wasSatisfied <= 0.25) settle.v = 0.7;
   wasSatisfied = feeling.satisfied;
   spring(settle, 0, 9, dt, 0.55);
 
@@ -948,7 +950,8 @@ function pose(t, dt) {
   const odd = smooth(0.12, 0.4, sinceGulp) * (1 - smooth(ODD_SMILE_S - 0.6, ODD_SMILE_S, sinceGulp));
 
   // Workload: with many threads going he concentrates, his eyes dart, and he sags a little under them.
-  const busy = smooth(2.5, 9, orbit?.activeCount ?? 0);
+  // From the eased load, not the raw count: a thread arriving or ending would drop or lift him in one frame.
+  const busy = smooth(2.5, 9, load.value);
 
   // Spun round by a hard shake, then dizzy for a while.
   const sinceSpin = t - spin.t0;

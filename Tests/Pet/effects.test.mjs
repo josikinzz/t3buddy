@@ -101,3 +101,28 @@ test('a tear whose path is given each frame wells and runs on that path as it is
   const middle = streak.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(holder.matrixWorld);
   assert.ok(Math.abs(middle.x - shift.x) < 0.01 && Math.abs(middle.z - shift.z) < 0.01, 'its streak lies along the path as it is now');
 });
+
+test('a tear drips off his cheek without one frame of its drop at the size of its unit shape', () => {
+  const { scene, effects, step } = makeEffects();
+  const meshes = () => { const all = []; scene.traverse((o) => { if (o.isMesh) all.push(o); }); return all; };
+  step(0);   // what the first step makes for itself is not the tear's
+  const before = new Set(meshes());
+  effects.tear([0, 1, 2, 3].map((k) => new THREE.Vector3(0, -0.1 * k, 0)), () => new THREE.Matrix4());
+  const axis = new THREE.Vector3();
+  let drips = 0;
+  for (let t = 1 / 60; t < 3; t += 1 / 60) {
+    step(t);
+    scene.updateMatrixWorld(true);
+    // The streak is laid in world units; the drop and the drip are a unit shape scaled down.
+    const fresh = meshes().filter((m) => !before.has(m) && m.geometry.type !== 'TubeGeometry');
+    drips = Math.max(drips, fresh.filter((m) => m.parent.parent === scene && m.parent.matrixAutoUpdate).length);
+    for (const m of fresh) {
+      let shown = true;
+      for (let o = m; o; o = o.parent) shown &&= o.visible;
+      if (!shown) continue;
+      const size = Math.max(...[0, 1, 2].map((k) => axis.setFromMatrixColumn(m.matrixWorld, k).length()));
+      assert.ok(size < 0.5, `a ${m.geometry.type} drawn ${size.toFixed(2)} across at t ${t.toFixed(3)}`);
+    }
+  }
+  assert.equal(drips, 1, 'the tear let go of one drip');
+});

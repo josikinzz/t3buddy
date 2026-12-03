@@ -23,3 +23,6 @@ docs/preview-*
 
 # Agent worktrees
 .claude/
+
+# Python bytecode
+__pycache__/
